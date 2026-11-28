@@ -7,6 +7,7 @@ import {
   signup,
   listDocuments,
   searchDocuments,
+  uploadDocument,
 } from './api.js';
 import { getToken, setToken, setUnauthorizedHandler } from './auth.js';
 
@@ -26,6 +27,7 @@ describe('api client', () => {
     localStorage.clear();
     setUnauthorizedHandler(null);
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('checkHealth is true only when the backend reports ok', async () => {
@@ -200,5 +202,104 @@ describe('api client', () => {
     });
     expect(getToken()).toBe('tok-abc');
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  // KV-49 — a controllable XMLHttpRequest for the upload path: captures
+  // the request, fires the progress events the test lists, then answers
+  // with the given status/body on the next tick.
+  function mockXhr({ status = 200, body = {}, progress = [] } = {}) {
+    let instance = null;
+    class FakeXhr {
+      constructor() {
+        instance = this;
+        this.upload = {};
+        this.headers = {};
+        this.status = 0;
+        this.response = null;
+      }
+      open(method, url) {
+        this.method = method;
+        this.url = url;
+      }
+      setRequestHeader(name, value) {
+        this.headers[name] = value;
+      }
+      send(sent) {
+        this.sentBody = sent;
+        queueMicrotask(() => {
+          for (const e of progress) this.upload.onprogress?.(e);
+          this.status = status;
+          this.response = body;
+          this.onload?.();
+        });
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', FakeXhr);
+    return () => instance;
+  }
+
+  it('upload with onProgress reports percent and resolves the saved record (KV-49)', async () => {
+    const getXhr = mockXhr({
+      status: 200,
+      body: { id: 7, filename: 'a.pdf' },
+      progress: [
+        { lengthComputable: true, loaded: 25, total: 100 },
+        { lengthComputable: true, loaded: 100, total: 100 },
+      ],
+    });
+    const seen = [];
+    const file = new File(['x'], 'a.pdf', { type: 'application/pdf' });
+
+    await expect(
+      uploadDocument(file, { onProgress: (pct) => seen.push(pct) }),
+    ).resolves.toEqual({ id: 7, filename: 'a.pdf' });
+
+    expect(seen).toEqual([25, 100]);
+    expect(getXhr().method).toBe('POST');
+    expect(getXhr().url).toContain('/upload');
+    expect(getXhr().sentBody).toBeInstanceOf(FormData);
+  });
+
+  it('upload with onProgress sends the Bearer <redacted> (KV-49)', async () => {
+    setToken('tok-abc');
+    const getXhr = mockXhr({ status: 200, body: { id: 1, filename: 'a.pdf' } });
+
+    await uploadDocument(new File(['x'], 'a.pdf'), { onProgress: () => {} });
+
+    expect(getXhr().headers.Authorization).toBe('Bearer ' + 'tok-abc');
+  });
+
+  it('upload errors through XHR carry status, detail, code and existing (KV-58)', async () => {
+    mockXhr({
+      status: 409,
+      body: {
+        detail: 'This looks like a file you already uploaded: "notes.txt".',
+        code: 'duplicate_document',
+        existing: { id: 3, filename: 'notes.txt' },
+      },
+    });
+
+    await expect(
+      uploadDocument(new File(['x'], 'notes.txt'), { onProgress: () => {} }),
+    ).rejects.toMatchObject({
+      status: 409,
+      code: 'duplicate_document',
+      detail: 'This looks like a file you already uploaded: "notes.txt".',
+      existing: { id: 3, filename: 'notes.txt' },
+    });
+  });
+
+  it('upload without onProgress still uses fetch (KV-49)', async () => {
+    const fetchMock = mockFetch(200, { id: 9, filename: 'a.pdf' });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(
+      uploadDocument(new File(['x'], 'a.pdf', { type: 'application/pdf' })),
+    ).resolves.toEqual({ id: 9, filename: 'a.pdf' });
+
+    const [url, options] = fetchMock.mock.calls[0];
+    expect(url).toContain('/upload');
+    expect(options.method).toBe('POST');
+    expect(options.body).toBeInstanceOf(FormData);
   });
 });

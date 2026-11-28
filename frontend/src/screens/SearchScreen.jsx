@@ -18,6 +18,12 @@ import searchArt from '../assets/search-art.webp';
  * Plain-language query box returning ranked results with snippets, relevance
  * bars, tags, and an expandable preview per result.
  *
+ * KV-58 — error messages come from the API: each backend error code
+ * (backend README, "Search and server errors") gets its own heading and
+ * the backend's detail text is shown verbatim. The screen stays usable
+ * after an error — the query stays in the box, Retry re-sends it, and
+ * nothing needs a reload.
+ *
  * KV-31 — Search polish:
  *  - the tab no longer remounts (see App.jsx), so the query and results
  *    survive a trip to Capture or Browse;
@@ -33,6 +39,56 @@ import searchArt from '../assets/search-art.webp';
  * are highlighted with <mark>, so a person can see at a glance why a
  * result matched. Empty matched_terms leaves the snippet unchanged.
  */
+
+const SEARCH_ERROR_HEADINGS = {
+  empty_query: 'That search was empty.',
+  query_too_long: 'That search is too long.',
+  search_unavailable: 'Search is unavailable right now.',
+  service_unavailable: 'The server is unavailable.',
+};
+
+/**
+ * Map a search failure to a readable message for its specific case
+ * (KV-58). Same contract as the upload screen: the heading comes from
+ * the backend's error code, the message is the backend's detail text
+ * verbatim, and a failure the server says is transient (or a dropped
+ * connection) offers a retry with the same query.
+ */
+function describeSearchError(err) {
+  const detail = err?.detail;
+  const detailText =
+    typeof detail === 'string'
+      ? detail
+      : detail && typeof detail === 'object'
+        ? detail.message || ''
+        : '';
+
+  // The request never reached the backend.
+  if (err && err.status == null) {
+    return {
+      heading: 'Can’t reach the server.',
+      message:
+        'The KnowledgeVault backend is not responding. Make sure it is running, then try again.',
+      retry: true,
+    };
+  }
+
+  if (err.code && SEARCH_ERROR_HEADINGS[err.code]) {
+    return {
+      heading: SEARCH_ERROR_HEADINGS[err.code],
+      message: detailText || err?.message || 'Please try again.',
+      retry:
+        err.code === 'search_unavailable' ||
+        err.code === 'service_unavailable',
+    };
+  }
+
+  return {
+    heading: 'Search failed.',
+    message: detailText || err?.message || 'Please try again.',
+    retry: true,
+  };
+}
 
 const SNIPPET_MAX = 280;
 
@@ -73,7 +129,7 @@ export default function SearchScreen({ onBrowseType } = {}) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [state, setState] = useState('idle'); // idle | searching | ready | error
-  const [error, setError] = useState('');
+  const [failure, setFailure] = useState(null);
   const [searchedQuery, setSearchedQuery] = useState('');
   const [selectedId, setSelectedId] = useState(null);
   // document_id -> { state: 'loading' | 'ready' | 'error', text }
@@ -92,7 +148,7 @@ export default function SearchScreen({ onBrowseType } = {}) {
     if (!q || state === 'searching') return;
     if (override != null) setQuery(override);
     setState('searching');
-    setError('');
+    setFailure(null);
     setSelectedId(null);
     try {
       const data = await searchDocuments(q, 10);
@@ -100,7 +156,7 @@ export default function SearchScreen({ onBrowseType } = {}) {
       setSearchedQuery(data.query || q);
       setState('ready');
     } catch (err) {
-      setError(err.message || 'Search failed.');
+      setFailure(describeSearchError(err));
       setState('error');
     }
   }
@@ -236,10 +292,22 @@ export default function SearchScreen({ onBrowseType } = {}) {
             </div>
           ))}
 
-        {state === 'error' && (
+        {state === 'error' && failure && (
           <div className="kv-status error" role="alert">
             <IconAlertCircle size={17} />
-            <strong>Search failed.</strong> {error} Is the backend running?
+            <strong>{failure.heading}</strong> {failure.message}
+            {failure.retry && (
+              <div className="kv-row" style={{ marginTop: '0.75rem' }}>
+                <button
+                  type="button"
+                  className="kv-btn kv-btn-secondary"
+                  style={{ marginTop: 0 }}
+                  onClick={() => runSearch()}
+                >
+                  Retry search
+                </button>
+              </div>
+            )}
           </div>
         )}
 

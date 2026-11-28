@@ -114,6 +114,10 @@ function App() {
   // type filter already applied. The nonce makes a repeat pick of the
   // same card re-apply the filter.
   const [browseTypeSeed, setBrowseTypeSeed] = useState(null);
+  // KV-49 — set when the upload flow links to one saved document:
+  // Browse opens with that document selected in the detail pane. The
+  // nonce makes a repeat link to the same document re-select it.
+  const [browseDocSeed, setBrowseDocSeed] = useState(null);
 
   // api.js calls this when a protected route answers 401.
   useEffect(() => {
@@ -173,7 +177,12 @@ function App() {
     if (tabFromHash() !== next) window.location.hash = hashForTab(next);
   }
 
-  function navigate(next) {
+  function navigate(next, opts = {}) {
+    // KV-49 — { documentId } links Browse straight to one document
+    // (the "Saved" confirmation, or a duplicate's existing document).
+    if (next === 'browse' && opts.documentId != null) {
+      setBrowseDocSeed({ id: opts.documentId, n: Date.now() });
+    }
     selectTab(next);
   }
 
@@ -281,6 +290,7 @@ function App() {
                     onNavigate={navigate}
                     refreshSignal={t.id === 'browse' ? browseRefresh : undefined}
                     typeSeed={t.id === 'browse' ? browseTypeSeed : undefined}
+                    docSeed={t.id === 'browse' ? browseDocSeed : undefined}
                     onBrowseType={t.id === 'search' ? browseType : undefined}
                   />
                 </div>

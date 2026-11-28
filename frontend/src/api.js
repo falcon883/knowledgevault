@@ -24,31 +24,44 @@ function authHeaders(extra = {}) {
 async function handleResponse(res, action, { isAuthCall = false } = {}) {
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const detail = body?.detail;
-    // A 401 from a protected route means the token is missing, expired
-    // (24h lifetime) or invalid: drop it and send the user to sign in.
-    // Auth calls themselves are exempt - a failed login is a 401 too
-    // (invalid_credentials) and must surface as a form error instead.
-    if (res.status === 401 && !isAuthCall) {
-      clearToken();
-      notifyUnauthorized();
-    }
-    const err = new Error(
-      typeof detail === 'string'
-        ? detail
-        : `${action} failed (HTTP ${res.status})`,
-    );
-    // KV-29: carry the HTTP status and the raw detail (a string, or an
-    // object such as the KV-25 duplicate payload with id/filename) so
-    // screens can show a specific, readable message per failure case.
-    // KV-43: also carry the backend's machine-readable error code
-    // (invalid_credentials, email_taken, weak_password, ...).
-    err.status = res.status;
-    err.detail = detail;
-    err.code = body?.code;
-    throw err;
+    throw errorFromBody(res.status, body, action, { isAuthCall });
   }
   return res.json();
+}
+
+/**
+ * Build the Error a screen receives from a failed API call, carrying the
+ * HTTP status, the raw detail (a string, or an object such as the KV-25
+ * duplicate payload with id/filename) and the backend's machine-readable
+ * error code (KV-52: file_too_large, empty_query, ...). Shared by the
+ * fetch path above and the XHR upload path below so both report errors
+ * in exactly the same shape.
+ */
+function errorFromBody(status, body, action, { isAuthCall = false } = {}) {
+  const detail = body?.detail;
+  // A 401 from a protected route means the token is missing, expired
+  // (24h lifetime) or invalid: drop it and send the user to sign in.
+  // Auth calls themselves are exempt - a failed login is a 401 too
+  // (invalid_credentials) and must surface as a form error instead.
+  if (status === 401 && !isAuthCall) {
+    clearToken();
+    notifyUnauthorized();
+  }
+  const err = new Error(
+    typeof detail === 'string'
+      ? detail
+      : `${action} failed (HTTP ${status})`,
+  );
+  // KV-29: carry the HTTP status and the raw detail so screens can show
+  // a specific, readable message per failure case. KV-43: also carry the
+  // backend's machine-readable error code. KV-25: a duplicate upload
+  // also carries `existing` ({id, filename, uploaded_at}), so the
+  // screen can link to the document already stored.
+  err.status = status;
+  err.detail = detail;
+  err.code = body?.code;
+  err.existing = body?.existing ?? null;
+  return err;
 }
 
 /**
@@ -138,16 +151,54 @@ export async function changePassword(currentPassword, newPassword) {
  * application/pdf and text/plain. Notes and article text are uploaded as
  * text/plain files. Returns the saved document record including tags and
  * summary once enrichment completes.
+ *
+ * KV-49 — fetch reports no upload progress, so when the caller passes
+ * onProgress the upload goes through XMLHttpRequest instead, whose
+ * upload.onprogress fires with bytes sent; the callback receives a
+ * 0-100 percent. Without onProgress the fetch path is used, so the
+ * existing behaviour (and tests) are unchanged. Both paths report
+ * errors in the same shape: an Error carrying status, detail and code.
  */
-export async function uploadDocument(file) {
+export async function uploadDocument(file, { onProgress } = {}) {
   const form = new FormData();
   form.append('file', file);
-  const res = await fetch(`${API_BASE}/upload`, {
-    method: 'POST',
-    headers: authHeaders(),
-    body: form,
+  if (typeof onProgress !== 'function') {
+    const res = await fetch(`${API_BASE}/upload`, {
+      method: 'POST',
+      headers: authHeaders(),
+      body: form,
+    });
+    return handleResponse(res, 'Upload');
+  }
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE}/upload`);
+    const token = getToken();
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.responseType = 'json';
+    xhr.upload.onprogress = (e) => {
+      // lengthComputable is false when the size is unknown (chunked
+      // encoding); then there is no honest percent to report.
+      if (e.lengthComputable && e.total > 0) {
+        onProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+      }
+    };
+    xhr.onload = () => {
+      const body =
+        xhr.response && typeof xhr.response === 'object'
+          ? xhr.response
+          : null;
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(body);
+        return;
+      }
+      reject(errorFromBody(xhr.status, body || {}, 'Upload'));
+    };
+    // A network failure leaves status 0 and no body: the Error has no
+    // status, which screens already read as "backend unreachable".
+    xhr.onerror = () => reject(new Error('Upload failed (network error)'));
+    xhr.send(form);
   });
-  return handleResponse(res, 'Upload');
 }
 
 /**

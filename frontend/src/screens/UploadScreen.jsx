@@ -23,6 +23,15 @@ import folderArt from '../assets/folder-art.webp';
  * size check that states the limit, per-case readable messages for the
  * backend errors from KV-24/KV-25, a Browse link on success, titles
  * derived from the first line for notes/articles, and .txt file picking.
+ * KV-49 — upload progress: a determinate progress bar while the bytes
+ * are going up (api.js reports it through XMLHttpRequest), then a
+ * processing state; the "Saved" confirmation links straight to the
+ * saved document in Browse instead of only to the list.
+ * KV-58 — error messages come from the API: each backend error code
+ * (backend README, "Upload errors") gets its own heading and the
+ * backend's detail text is shown verbatim, so what the user reads is
+ * what the server said. The screen stays usable after an error — no
+ * reload, the form keeps its contents, Retry re-sends the same file.
  *
  * The backend accepts application/pdf and text/plain only, so notes and
  * article text are uploaded as .txt files; the title field becomes the
@@ -80,11 +89,28 @@ function validatePdfFile(chosen) {
 
 /**
  * Map an upload failure to a readable message for its specific case
- * (KV-29 acceptance: empty, unreadable, no text, too large, duplicate,
- * server unreachable). The backend (KV-24) returns a specific `detail`
- * per case and KV-25 returns 409 with the existing document's id and
- * filename, so prefer those signals and fall back to the detail text.
+ * (KV-58). The backend (KV-52) returns every error in the same shape —
+ * a plain-language `detail` that can be shown as it is, and a stable
+ * `code` the screen branches on — so the heading comes from the code
+ * and the message is the backend's own detail, verbatim. The fallback
+ * at the end covers codes the screen does not know yet: it still shows
+ * the backend's detail rather than inventing its own wording.
  */
+const UPLOAD_ERROR_HEADINGS = {
+  no_file: 'No file was sent.',
+  unsupported_type: 'That file type is not supported.',
+  file_too_large: 'That file is too large.',
+  empty_file: 'That file is empty.',
+  unreadable_pdf: 'That file could not be read.',
+  password_protected_pdf: 'That PDF needs a password.',
+  unreadable_text: 'That file could not be read.',
+  no_text: 'No readable text found.',
+  text_too_long: 'That document is too long.',
+  duplicate_document: 'Already in your vault.',
+  processing_failed: 'Saving failed.',
+  service_unavailable: 'The server is unavailable.',
+};
+
 function describeUploadError(err) {
   const detail = err?.detail;
   const detailText =
@@ -93,9 +119,8 @@ function describeUploadError(err) {
       : detail && typeof detail === 'object'
         ? detail.message || ''
         : '';
-  const text = detailText.toLowerCase();
 
-  // fetch itself rejected: the backend is down or unreachable.
+  // fetch/XHR itself rejected: the backend is down or unreachable.
   if (err && err.status == null) {
     return {
       tone: 'error',
@@ -106,77 +131,40 @@ function describeUploadError(err) {
     };
   }
 
-  if (err.status === 409 || text.includes('duplicate') || text.includes('already')) {
-    const quoted = detailText.match(/["“]([^"”]+)["”]/)?.[1];
+  if (err.code === 'duplicate_document') {
+    const existing = err.existing;
     const existingName =
-      (detail && typeof detail === 'object' && detail.filename) || quoted || '';
+      (existing && existing.filename) ||
+      detailText.match(/["“]([^"”]+)["”]/)?.[1] ||
+      '';
     return {
       tone: 'duplicate',
       heading: 'Already in your vault.',
-      message: existingName
-        ? `This content is already saved as “${existingName}”. Nothing was added.`
-        : 'This content is already saved in your vault. Nothing was added.',
+      message:
+        detailText ||
+        (existingName
+          ? `This content is already saved as “${existingName}”. Nothing was added.`
+          : 'This content is already saved in your vault. Nothing was added.'),
       retry: false,
+      // Link the confirmation to the document already stored, when the
+      // backend told us which one it is (KV-25 `existing.id`).
+      documentId: existing && existing.id != null ? existing.id : null,
       browse: true,
     };
   }
 
-  if (err.status === 413 || text.includes('too large')) {
+  if (err.code && UPLOAD_ERROR_HEADINGS[err.code]) {
     return {
       tone: 'error',
-      heading: 'That file is too large.',
-      message: `Uploads are limited to ${MAX_FILE_LABEL}. Try a smaller file.`,
-      retry: false,
-    };
-  }
-
-  if (text.includes('no extractable text') || text.includes('no text')) {
-    return {
-      tone: 'error',
-      heading: 'No readable text found.',
+      heading: UPLOAD_ERROR_HEADINGS[err.code],
       message:
-        'We could not find any text to index in that file. A scanned PDF without a text layer will do this — try an OCR copy, or paste the text as an Article instead.',
-      retry: false,
-    };
-  }
-
-  if (text.includes('empty')) {
-    return {
-      tone: 'error',
-      heading: 'That file is empty.',
-      message: 'There is no content to save. Choose a file with content and try again.',
-      retry: false,
-    };
-  }
-
-  if (
-    text.includes('unreadable') ||
-    text.includes('could not read') ||
-    text.includes('couldn’t read') ||
-    text.includes('cannot read') ||
-    text.includes('invalid pdf') ||
-    text.includes('password')
-  ) {
-    return {
-      tone: 'error',
-      heading: 'That file could not be read.',
-      message:
-        'The file may be damaged or password-protected. Try a different copy of it.',
-      retry: false,
-    };
-  }
-
-  if (
-    text.includes('unsupported') ||
-    text.includes('content type') ||
-    text.includes('file type') ||
-    text.includes('only pdf')
-  ) {
-    return {
-      tone: 'error',
-      heading: 'That file type is not supported.',
-      message: 'Upload a PDF, or save the text as a Note or Article instead.',
-      retry: false,
+        detailText ||
+        err?.message ||
+        'Please try again.',
+      // A failure on the server side (or a too-long text) is worth one
+      // retry with the same file; a rejected file is not — retrying the
+      // same file would fail the same way.
+      retry: err.code === 'processing_failed' || err.code === 'service_unavailable',
     };
   }
 
@@ -195,6 +183,7 @@ export default function UploadScreen({ onNavigate } = {}) {
   const [text, setText] = useState('');
   const [dragging, setDragging] = useState(false);
   const [status, setStatus] = useState('idle'); // idle | uploading | ready | error
+  const [progress, setProgress] = useState(null); // KV-49: 0-100 while uploading, null otherwise
   const [result, setResult] = useState(null);
   const [failure, setFailure] = useState(null);
   const [fileError, setFileError] = useState('');
@@ -306,18 +295,28 @@ export default function UploadScreen({ onNavigate } = {}) {
     }
 
     setStatus('uploading');
+    setProgress(0);
     try {
-      const saved = await uploadDocument(uploadFile);
+      // KV-49: onProgress drives the progress bar below; the upload
+      // itself is the first phase, the backend's processing (extract,
+      // tag, summarise, index) is the second — the bar hitting 100%
+      // means the bytes are up, not that the document is saved yet.
+      const saved = await uploadDocument(uploadFile, {
+        onProgress: (pct) => setProgress(pct),
+      });
       setResult(saved);
+      setProgress(null);
       setStatus('ready');
     } catch (err) {
       setFailure(describeUploadError(err));
+      setProgress(null);
       setStatus('error');
     }
   }
 
   function reset() {
     setStatus('idle');
+    setProgress(null);
     setResult(null);
     setFailure(null);
     setFileError('');
@@ -516,8 +515,32 @@ export default function UploadScreen({ onNavigate } = {}) {
       <div className="kv-status" aria-live="polite">
         {status === 'uploading' && (
           <div className="kv-status info">
-            <span className="kv-spinner" aria-hidden="true" />
-            Uploading → processing your document…
+            {progress != null && progress < 100 ? (
+              <>
+                <span className="kv-progress-label">
+                  Uploading… {progress}%
+                </span>
+                <span
+                  className="kv-progress"
+                  role="progressbar"
+                  aria-label="Upload progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={progress}
+                >
+                  <i style={{ width: `${progress}%` }} />
+                </span>
+                <span className="kv-meta">
+                  {file ? formatBytes(file.size) : ''} — the document is
+                  processed after the upload finishes.
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="kv-spinner" aria-hidden="true" />
+                Uploaded — processing your document…
+              </>
+            )}
           </div>
         )}
         {status === 'ready' && result && (
@@ -538,7 +561,18 @@ export default function UploadScreen({ onNavigate } = {}) {
               <p style={{ margin: '0.5rem 0 0' }}>{result.summary}</p>
             )}
             <div className="kv-row" style={{ marginTop: '0.75rem' }}>
-              {onNavigate && (
+              {onNavigate && result.id != null && (
+                <button
+                  type="button"
+                  className="kv-btn"
+                  style={{ marginTop: 0 }}
+                  onClick={() => onNavigate('browse', { documentId: result.id })}
+                >
+                  <IconFolder size={15} />
+                  View document
+                </button>
+              )}
+              {onNavigate && result.id == null && (
                 <button
                   type="button"
                   className="kv-btn"
@@ -581,7 +615,18 @@ export default function UploadScreen({ onNavigate } = {}) {
                   Retry
                 </button>
               )}
-              {failure.browse && onNavigate && (
+              {failure.browse && onNavigate && failure.documentId != null && (
+                <button
+                  type="button"
+                  className="kv-btn kv-btn-secondary"
+                  style={{ marginTop: 0 }}
+                  onClick={() => onNavigate('browse', { documentId: failure.documentId })}
+                >
+                  <IconFolder size={15} />
+                  View document
+                </button>
+              )}
+              {failure.browse && onNavigate && failure.documentId == null && (
                 <button
                   type="button"
                   className="kv-btn kv-btn-secondary"
