@@ -61,7 +61,7 @@ function formatDate(iso) {
  * (moved to src/excerpt.js so Search can reuse it)
  */
 
-export default function BrowseScreen({ refreshSignal = 0, typeSeed = null } = {}) {
+export default function BrowseScreen({ refreshSignal = 0, typeSeed = null, docSeed = null } = {}) {
   const [docs, setDocs] = useState([]);
   const [state, setState] = useState('loading'); // loading | ready | error
   const [error, setError] = useState('');
@@ -102,6 +102,22 @@ export default function BrowseScreen({ refreshSignal = 0, typeSeed = null } = {}
   useEffect(() => {
     if (typeSeed) setTypeFilter(typeSeed.type);
   }, [typeSeed]);
+
+  // KV-49 — a deep link from the upload flow (the "Saved" confirmation
+  // or a duplicate's existing document): open the list unfiltered so
+  // the document cannot be hidden by a filter, and select it once the
+  // refreshed list holds it. If it is not there (deleted since), the
+  // list simply shows unselected.
+  useEffect(() => {
+    if (!docSeed) return;
+    setTypeFilter('all');
+    setTagFilter(null);
+  }, [docSeed]);
+
+  useEffect(() => {
+    if (!docSeed || state !== 'ready') return;
+    if (docs.some((d) => d.id === docSeed.id)) setSelectedId(docSeed.id);
+  }, [docSeed, docs, state]);
 
   const allTags = useMemo(() => {
     const set = new Set();

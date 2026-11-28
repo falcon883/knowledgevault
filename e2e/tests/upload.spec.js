@@ -47,7 +47,7 @@ test.describe('adding documents', () => {
     await savePdf(page, BLANK_SCAN_PDF);
     const message = page.locator('.kv-status.error');
     await expect(message).toContainText('No readable text found.');
-    await expect(message).toContainText('scanned PDF');
+    await expect(message).toContainText('scanned document');
 
     await openTab(page, 'Browse');
     await expect(page.getByText('No documents yet.')).toBeVisible();
