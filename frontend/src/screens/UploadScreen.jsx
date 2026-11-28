@@ -569,7 +569,7 @@ export default function UploadScreen({ onNavigate } = {}) {
                   onClick={() => onNavigate('browse', { documentId: result.id })}
                 >
                   <IconFolder size={15} />
-                  View document
+                  View in Browse
                 </button>
               )}
               {onNavigate && result.id == null && (
@@ -623,7 +623,7 @@ export default function UploadScreen({ onNavigate } = {}) {
                   onClick={() => onNavigate('browse', { documentId: failure.documentId })}
                 >
                   <IconFolder size={15} />
-                  View document
+                  View in Browse
                 </button>
               )}
               {failure.browse && onNavigate && failure.documentId == null && (

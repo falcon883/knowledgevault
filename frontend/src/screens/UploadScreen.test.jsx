@@ -43,7 +43,7 @@ describe('UploadScreen', () => {
     saveNote(onNavigate);
 
     expect(await screen.findByText('Saved.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /view document/i }));
+    fireEvent.click(screen.getByRole('button', { name: /view in browse/i }));
     expect(onNavigate).toHaveBeenCalledWith('browse', { documentId: 7 });
   });
 
@@ -121,7 +121,7 @@ describe('UploadScreen', () => {
         'This looks like a file you already uploaded: "notes.txt".',
       ),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /view document/i }));
+    fireEvent.click(screen.getByRole('button', { name: /view in browse/i }));
     expect(onNavigate).toHaveBeenCalledWith('browse', { documentId: 3 });
   });
 
