@@ -9,13 +9,13 @@ says where the evidence is kept.
 | What | Result | Evidence |
 |---|---|---|
 | Backend automated tests | 317 tests, all passing | [`backend/tests/`](../backend/tests), run in CI on every pull request |
-| Frontend automated tests | 31 tests, all passing, plus lint and a production build | [`frontend/src/`](../frontend/src), run in CI |
+| Frontend automated tests | 72 tests, all passing, plus lint and a production build | [`frontend/src/`](../frontend/src), run in CI |
 | End-to-end browser tests | 28 tests, all passing | [`e2e/`](../e2e), run in CI |
 | Live backend functionality pass | 104 checks, 0 failed, 2 skipped (reason recorded) | [`docs/qa/functionality-pass.md`](qa/functionality-pass.md) |
 | Search quality (charter criterion: 80% of queries with a relevant source in the top 5) | 29 of 29 queries (100%), the right document first every time | [`docs/qa/search-quality.md`](qa/search-quality.md) |
 | Pilot with volunteers (charter criterion: 80% finish both tasks without help) | 5 of 6 (83%) | [`pilot/results/`](../pilot/results) |
 
-That is 376 automated tests in all (317 + 31 + 28).
+That is 417 automated tests in all (317 + 72 + 28). The frontend and end-to-end counts were checked on December 3; the backend count is from the last full run.
 
 ## Automated tests
 
@@ -39,9 +39,11 @@ Postgres with pgvector, then builds the Docker stack and smoke-tests it;
 | Sign-in limits | the 429 after repeated failures, the wait ending, normal sign-ins unaffected |
 | Configuration and database | required settings, CORS, `/health` with the database up and down, migrations producing the schema the models describe, old databases keeping their data |
 
-**Frontend (31 tests, Vitest and React Testing Library).** The session and token
-handling, the API client and its error handling, the excerpt helper, the
-sign-in screen and the app shell's routing.
+**Frontend (72 tests, Vitest and React Testing Library).** The session and token
+handling, the API client and its error handling (including upload progress), the
+excerpt and highlighting helpers, the sign-in, password reset and change-password
+screens, the upload screen's progress, confirmation and error messages, the
+search screen and the app shell's routing.
 
 **End-to-end (28 tests, Playwright).** A real browser against the real screens
 and API on a throwaway database: sign up and sign in, a refresh keeping the

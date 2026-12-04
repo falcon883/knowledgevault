@@ -24,7 +24,7 @@ interactive docs at https://3-13-43-176.sslip.io/docs
   passage that matched.
 - **Accounts:** sign up and sign in. Each person sees only their own documents.
   Repeated wrong passwords are rate limited, and a forgotten password can be reset
-  through a link sent by email (the API is done; the app screens are in progress).
+  through a link sent by email.
 
 Everything runs on your own machine or on one small server: FastAPI, Postgres
 with pgvector, and a local sentence-transformers model, so there are no AI API
@@ -175,15 +175,15 @@ Release 3 (final) is in progress; the final presentation and submission are on
 December 10, 2026. Release 2 (Pilot Beta) is done: six volunteers took part in the
 pilot and five (83%) added a document and found it again without help, against a
 target of 80%. Since then the app has been deployed to AWS, gained accounts, sign-in
-screens, password reset (API), sign-in rate limiting and a single error format, and
-search now shows the passage that matched. A live check of the whole backend passed
+screens, password reset and change-password screens, sign-in rate limiting, a single
+error format, an upload progress bar with a saved confirmation, and per-case error
+messages; search now shows the passage that matched, with the matched words highlighted. A live check of the whole backend passed
 104 checks with none failed, and a 29-query search-quality test found a relevant
 document in the top 5 every time (charter target: 80%). Results and how they were
 produced are in the [testing summary](./docs/testing-and-pilot.md).
 
-**Still to do:** the password reset screens, upload progress, and clearer error
-messages in the app (KV-59, KV-49, KV-58), highlighting the matched words in
-results (KV-57), and the frontend check of the live site (KV-51).
+**Still to do:** finish the frontend check of the live site (KV-51), which has not
+yet covered phone-width screens or session expiry.
 
 **Known limitations:** a password change does not sign out sessions that are
 already open (they last up to 24 hours); reset emails go through Amazon SES in

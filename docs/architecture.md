@@ -198,17 +198,15 @@ demo and deliverables:
 ## Quality evidence
 
 What was run against the system, and the results, are in
-[`testing-and-pilot.md`](testing-and-pilot.md): 376 automated tests, a
+[`testing-and-pilot.md`](testing-and-pilot.md): 417 automated tests, a
 104-check pass over the live API, a 29-query search-quality test (29 of 29 with
 a relevant source in the top 5) and a pilot with six volunteers (5 of 6
 succeeded).
 
 ## Not built yet
 
-- Password reset screens in the React app (KV-59); the API side is done.
-- Upload progress and a link to the saved document (KV-49), highlighting the
-  matched words in results (KV-57) and showing the API's error messages for
-  rejected uploads and failed searches (KV-58).
+- A direct web address for a single document (`#/browse/<id>`); each screen has
+  its own address, but an individual document does not yet.
 - Sessions are not cancelled when a password changes, and the sign-in
   counters are lost when the server restarts.
 
